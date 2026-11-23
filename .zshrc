@@ -129,6 +129,9 @@ HISTFILE=~/.zsh_history
 HISTSIZE=10000
 SAVEHIST=10000
 setopt appendhistory
+# Lines starting with a space stay out of history, such as the commands Rex's
+# Restore Sessions types to start programs again.
+setopt HIST_IGNORE_SPACE
 
 # Starship prompt
 eval "$(starship init zsh)"

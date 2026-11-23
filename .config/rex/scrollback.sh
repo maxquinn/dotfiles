@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dump a pane's full scrollback to a temp file and open it in nvim. Run by the
-# scrollback_edit action in init.lua, inside a full-window floating layer.
+# scrollback_edit action in scrollback.lua, inside a floating layer.
 #
 # `rex capture --unwrap` joins soft-wrapped lines, but cells a TUI or a themed
 # prompt explicitly painted with spaces survive as trailing whitespace, so we
@@ -14,7 +14,14 @@ width="${3:-}" # the pane's width before it was split, if known
 
 raw="$(mktemp -t rex-scrollback-raw)"
 file="$(mktemp -t rex-scrollback)"
-trap 'rm -f "$raw" "$file"' EXIT
+
+# Hand focus back to the source pane before this one closes, or Rex moves it to
+# a neighbour of the closing pane instead.
+cleanup() {
+  rm -f "$raw" "$file"
+  rex focus ${session:+-s "$session"} "$block" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 
 # On failure, keep the error on screen instead of closing the layer at once
 if ! rex capture ${session:+-s "$session"} -b "$block" --trim --unwrap >"$raw"; then

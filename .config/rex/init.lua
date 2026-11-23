@@ -32,6 +32,14 @@ rex.bind("ctrl+b>shift+r", "sessions_restore")
 -- Review the pane's branch against main in hunk (see open-diff.lua)
 require("open-diff")
 
+-- Create a worktree of the pane's repository in a new session (see worktree.lua)
+require("worktree")
+
+-- Fork the pane's Claude Code chat into a new tab or a split (see fork-claude.lua)
+require("fork-claude")
+rex.bind("ctrl+b>f", "fork_claude_tab")
+rex.bind("ctrl+b>shift+f", "fork_claude_split")
+
 -- Press ctrl+b twice to send ctrl+b to the terminal
 rex.bind("ctrl+b>ctrl+b", "pane.send_key", { key = "ctrl+b" })
 

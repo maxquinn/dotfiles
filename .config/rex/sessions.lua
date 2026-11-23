@@ -11,6 +11,10 @@
 -- instance, so the empty session Rex starts with after a reboot can't replace
 -- the one you want back. Run Restore Sessions (ctrl+b>R) first, or Save
 -- Sessions by hand to start over from what is open now.
+--
+-- Rex itself keeps sessions across a server restart, but with only shells in
+-- their panes. Restore leaves those sessions in place and starts their saved
+-- programs again in the matching panes; sessions that are gone are recreated.
 
 local terminal = "com.superlogical.terminal"
 local shell_flavor = "com.superlogical.terminal.shell"
@@ -97,6 +101,37 @@ local shells = { zsh = true, bash = true, fish = true, sh = true }
 local function program_name(proc)
   local name = (proc.argv0 or proc.name or ""):match("[^/]+$") or ""
   return (name:gsub("^%-", "")) -- login shells start with a dash
+end
+
+-- Panes in layout order, matching the order block IDs come back in.
+local function panes_in_order(node, out)
+  out = out or {}
+  if node.split then
+    panes_in_order(node.split.before, out)
+    panes_in_order(node.split.after, out)
+  else
+    table.insert(out, node.pane or node.block_id)
+  end
+  return out
+end
+
+-- Every saved pane of a snapshot.
+local function snapshot_panes(snapshot)
+  local out = {}
+  for _, s in ipairs(snapshot.sessions or {}) do
+    for _, w in ipairs(s.windows or {}) do
+      for _, l in ipairs(w.layers or {}) do
+        panes_in_order(l.layout, out)
+      end
+    end
+  end
+  return out
+end
+
+-- The command to start again in a saved pane: the program it was running, or
+-- one that ended moments before the last save (see keep_recent).
+local function command_of(pane)
+  return pane.command or (pane.recent and pane.recent.command)
 end
 
 local function exists(path)
@@ -234,6 +269,7 @@ local function save_layout(node, session_id, blocks, window)
   if block.creator_name == terminal then
     pane = inspect_pane(session_id, node.block_id)
   end
+  pane.block_id = node.block_id
   pane.label = block.label
   pane.focused = node.block_id == window.focused_block_id or nil
   pane.zoomed = node.block_id == window.zoomed_block_id or nil
@@ -287,6 +323,37 @@ local function capture()
   error("sessions kept changing while being saved; try again", 0)
 end
 
+-- A logout or shutdown ends the programs in every pane before Rex stops, and
+-- zsh ignores the signal, so each shell gets back to its prompt and its
+-- precmd hook saves panes that look as if you quit their programs. So a
+-- program that leaves a pane, which is still a shell in the same directory,
+-- is kept as `recent` for a couple of minutes of further saves and restored
+-- like a running one. A program you quit just before a restart, or with no
+-- shell prompt or command anywhere since, therefore comes back too.
+local recent_for = 120 -- seconds
+
+local function keep_recent(previous, snapshot)
+  if not previous or previous.server ~= snapshot.server then
+    return -- a pane's earlier program means nothing on another server
+  end
+  local before = {}
+  for _, pane in ipairs(snapshot_panes(previous)) do
+    if pane.block_id then
+      before[pane.block_id] = pane
+    end
+  end
+  for _, pane in ipairs(snapshot_panes(snapshot)) do
+    local old = pane.block_id and before[pane.block_id]
+    if old and not pane.command and pane.cwd and old.cwd == pane.cwd then
+      if old.command then
+        pane.recent = { command = old.command, ended_at = snapshot.saved_at }
+      elseif old.recent and snapshot.saved_at - old.recent.ended_at < recent_for then
+        pane.recent = old.recent
+      end
+    end
+  end
+end
+
 local function save(mode)
   local server = assert(rex.call("server.status"))
   local previous = load_snapshot()
@@ -295,7 +362,11 @@ local function save(mode)
   end
 
   local snapshot = { version = 1, server = server.instance_id, saved_at = os.time(), sessions = capture() }
-  if previous and rex.json.encode(previous.sessions) == rex.json.encode(snapshot.sessions) then
+  keep_recent(previous, snapshot)
+  -- A snapshot from before a restart is still written over when nothing
+  -- changed, so this server takes it over and automatic saves resume.
+  if previous and previous.server == server.instance_id
+    and rex.json.encode(previous.sessions) == rex.json.encode(snapshot.sessions) then
     return { saved = false, reason = "nothing changed" }
   end
 
@@ -323,22 +394,12 @@ local function build_layout(node)
   end
   local pane = node.pane
   local options = { cwd = exists(pane.cwd) and pane.cwd or home }
-  if pane.command and options.cwd == pane.cwd then
-    options.initial_input = pane.command .. "\n"
+  local command = command_of(pane)
+  if command and options.cwd == pane.cwd then
+    -- The leading space keeps the line out of history (HIST_IGNORE_SPACE).
+    options.initial_input = " " .. command .. "\n"
   end
   return rex.layout.block{ flavor = shell_flavor, options = options }
-end
-
--- Panes in layout order, matching the order block IDs come back in.
-local function panes_in_order(node, out)
-  out = out or {}
-  if node.split then
-    panes_in_order(node.split.before, out)
-    panes_in_order(node.split.after, out)
-  else
-    table.insert(out, node.pane or node.block_id)
-  end
-  return out
 end
 
 -- Labels, floating layers, focus, and zoom, applied once the session exists.
@@ -388,6 +449,88 @@ local function finish_session(session_id, saved)
   end
 end
 
+-- Rex keeps sessions across a server restart, with the same windows and
+-- panes, under the same IDs, but only shells in them. For a saved session
+-- that is still open, start each saved program again in its pane if the pane
+-- sits at an idle shell in the saved directory. A pane is found by its block
+-- ID, wherever it has moved; a snapshot saved before IDs were recorded falls
+-- back to the pane's place in the layout, which must still line up. Anything
+-- else is left alone, so a pane you've reused since the snapshot doesn't get
+-- a command typed into it.
+-- Returns the panes it started a program in, as { session_id, block_id }.
+local function start_programs(session_id, saved)
+  attach(session_id)
+  local view = rex.session.view{ session_id = session_id }
+  local terminals = {}
+  for _, window in ipairs(view and view.windows or {}) do
+    for _, layer in ipairs(window.layers or {}) do
+      for _, b in ipairs(layer.blocks or {}) do
+        if b.creator_name == terminal then
+          terminals[b.block_id] = true
+        end
+      end
+    end
+  end
+
+  -- Pairs of { block_id, saved pane } to try.
+  local targets = {}
+  local aligned = true
+  for i, saved_window in ipairs(saved.windows) do
+    local window = view and view.windows and view.windows[i]
+    if not window or (saved_window.label and window.label ~= saved_window.label) then
+      aligned = false -- the windows no longer line up with the snapshot
+    end
+    for j, saved_layer in ipairs(saved_window.layers) do
+      local layer = aligned and window.layers and window.layers[j]
+      local ids = layer and layer.layout and panes_in_order(layer.layout) or {}
+      local panes = panes_in_order(saved_layer.layout)
+      for k, pane in ipairs(panes) do
+        if pane.block_id then
+          table.insert(targets, { pane.block_id, pane })
+        elseif #ids == #panes then
+          table.insert(targets, { ids[k], pane })
+        end
+      end
+    end
+  end
+
+  local started, used = {}, {}
+  for _, t in ipairs(targets) do
+    local block_id, pane = t[1], t[2]
+    local command = command_of(pane)
+    if command and terminals[block_id] and not used[block_id] then
+      used[block_id] = true
+      local proc = rex.block.call(terminal, "process", { session_id = session_id, block_id = block_id })
+      local fg = proc and proc.foreground
+      if fg and shells[program_name(fg)] and fg.cwd == pane.cwd then
+        -- The leading space keeps the line out of history (HIST_IGNORE_SPACE).
+        rex.block.call(terminal, "write", { session_id = session_id, block_id = block_id, data = " " .. command .. "\n" })
+        table.insert(started, { session_id = session_id, block_id = block_id })
+      end
+    end
+  end
+  return started
+end
+
+-- Wait a few seconds for the programs just typed into shells to start, so
+-- the save that follows records them rather than the shells.
+local function wait_for_programs(started)
+  for _ = 1, 25 do
+    local waiting = false
+    for _, p in ipairs(started) do
+      local proc = rex.block.call(terminal, "process", p)
+      if proc and proc.foreground and shells[program_name(proc.foreground)] then
+        waiting = true
+        break
+      end
+    end
+    if not waiting then
+      return
+    end
+    rex.exec({ "/bin/sleep", "0.2" })
+  end
+end
+
 -- An untouched session: one window with one pane sitting at a shell prompt,
 -- such as the one Rex starts with after a reboot.
 local function is_blank(session_id)
@@ -405,8 +548,11 @@ local function is_blank(session_id)
   return proc ~= nil and proc.foreground ~= nil and shells[program_name(proc.foreground)] == true
 end
 
-local function restore(ctx)
-  local snapshot, path = load_snapshot()
+-- Restores the given snapshot, or the newest one that can be read.
+local function restore(ctx, snapshot, path)
+  if not snapshot then
+    snapshot, path = load_snapshot()
+  end
   if not snapshot then
     error("no saved sessions in " .. state_dir, 0)
   end
@@ -448,6 +594,38 @@ local function restore(ctx)
     end
   end
 
+  -- Sessions that are still open, such as those Rex kept across a server
+  -- restart, get their programs back instead.
+  local started, programs_started, in_snapshot = {}, {}, {}
+  for _, saved in ipairs(snapshot.sessions) do
+    in_snapshot[saved.label] = true
+  end
+  local still_skipped = {}
+  for _, label in ipairs(skipped) do
+    local saved
+    for _, s in ipairs(snapshot.sessions) do
+      if s.label == label then
+        saved = s
+      end
+    end
+    local done, result = pcall(start_programs, existing[label], saved)
+    if not done then
+      table.insert(problems, label .. ": " .. tostring(result))
+      table.insert(still_skipped, label)
+    elseif #result > 0 then
+      programs_started[label] = #result
+      for _, p in ipairs(result) do
+        table.insert(started, p)
+      end
+    else
+      table.insert(still_skipped, label)
+    end
+  end
+  skipped = still_skipped
+  if #started > 0 then
+    wait_for_programs(started)
+  end
+
   -- Close blank sessions that weren't in the snapshot, such as the one Rex
   -- starts with, now that the saved ones are back. The one this ran from
   -- goes last.
@@ -455,7 +633,7 @@ local function restore(ctx)
   if #created > 0 then
     local blank = {}
     for label, id in pairs(existing) do
-      if is_blank(id) then
+      if not in_snapshot[label] and is_blank(id) then
         table.insert(blank, { label = label, id = id })
       end
     end
@@ -470,7 +648,136 @@ local function restore(ctx)
   -- Take ownership of the snapshot so automatic saves resume.
   save("manual")
 
-  return { restored = #created, skipped = skipped, closed = closed, problems = problems, from = path }
+  return {
+    restored = #created,
+    programs_started = programs_started,
+    skipped = skipped,
+    closed = closed,
+    problems = problems,
+    from = path,
+  }
+end
+
+-- Choosing a snapshot -----------------------------------------------------------
+
+-- Every snapshot that can be read, newest first, as { path, snapshot }:
+-- latest.json, the history copies, and any other copy kept in state_dir by
+-- hand (such as pre-restart-*.json). A copy whose sessions match the next
+-- newer one adds nothing and is left out.
+local function all_snapshots()
+  local paths = { latest_path }
+  for _, name in ipairs(history_files()) do
+    table.insert(paths, history_dir .. "/" .. name)
+  end
+  local r = rex.exec({ "/bin/ls", state_dir })
+  for name in ((r and r.ok and r.stdout) or ""):gmatch("[^\n]+") do
+    if name:match("%.json$") and name ~= "latest.json" then
+      table.insert(paths, state_dir .. "/" .. name)
+    end
+  end
+
+  local list = {}
+  for _, path in ipairs(paths) do
+    local snapshot = read_json(path)
+    if snapshot and snapshot.version == 1 and type(snapshot.saved_at) == "number" then
+      table.insert(list, { path = path, snapshot = snapshot, sessions = rex.json.encode(snapshot.sessions) })
+    end
+  end
+  -- Newest first; latest.json wins a tie, as it's listed first
+  for i, item in ipairs(list) do
+    item.order = i
+  end
+  table.sort(list, function(a, b)
+    if a.snapshot.saved_at ~= b.snapshot.saved_at then
+      return a.snapshot.saved_at > b.snapshot.saved_at
+    end
+    return a.order < b.order
+  end)
+  local kept = {}
+  for _, item in ipairs(list) do
+    local newer = kept[#kept]
+    if not (newer and newer.sessions == item.sessions) then
+      table.insert(kept, item)
+    end
+  end
+  return kept
+end
+
+local function ago(seconds)
+  if seconds < 90 then
+    return "just now"
+  elseif seconds < 90 * 60 then
+    return math.floor(seconds / 60 + 0.5) .. "m ago"
+  elseif seconds < 36 * 3600 then
+    return math.floor(seconds / 3600 + 0.5) .. "h ago"
+  end
+  return math.floor(seconds / 86400 + 0.5) .. "d ago"
+end
+
+-- Asks which snapshot to restore. Returns { path, snapshot }, or nil and why
+-- there's no answer.
+local function ask_snapshot()
+  local server = assert(rex.call("server.status")).instance_id
+  local open = {}
+  for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
+    open[s.label] = true
+  end
+
+  local now, today = os.time(), os.date("%Y%m%d")
+  local items, by_id = {}, {}
+  for _, item in ipairs(all_snapshots()) do
+    local snap = item.snapshot
+    local programs, missing = 0, {}
+    for _, pane in ipairs(snapshot_panes(snap)) do
+      if command_of(pane) then
+        programs = programs + 1
+      end
+    end
+    for _, saved in ipairs(snap.sessions or {}) do
+      if not open[saved.label] then
+        table.insert(missing, saved.label)
+      end
+    end
+
+    local when = os.date("%Y%m%d", snap.saved_at) == today and os.date("Today %H:%M", snap.saved_at)
+      -- Rex's os.date gets %a wrong ("mon" for any day), so shorten %A
+      or os.date("%A", snap.saved_at):sub(1, 3) .. os.date(" %d %b %H:%M", snap.saved_at)
+    if item.path == latest_path then
+      when = when .. " (latest)"
+    elseif item.path:sub(1, #history_dir) ~= history_dir then
+      when = when .. " (" .. item.path:match("([^/]+)%.json$") .. ")"
+    end
+    local parts = { #(snap.sessions or {}) .. " sessions", programs .. " programs" }
+    if snap.server ~= server then
+      table.insert(parts, "before a restart")
+    end
+    if #missing > 0 then
+      table.insert(parts, #missing .. " not open: " .. table.concat(missing, ", "))
+    end
+
+    table.insert(items, {
+      id = item.path,
+      title = when,
+      subtitle = table.concat(parts, " · "),
+      detail = ago(now - snap.saved_at),
+      icon = "clock",
+    })
+    by_id[item.path] = item
+  end
+  if #items == 0 then
+    error("no saved sessions in " .. state_dir, 0)
+  end
+
+  local path, why = rex.ui.pick{
+    title = "Restore sessions from",
+    placeholder = "Filter snapshots",
+    confirm = "Restore",
+    items = items,
+  }
+  if path == nil then
+    return nil, why
+  end
+  return by_id[path]
 end
 
 -- Actions ---------------------------------------------------------------------
@@ -490,8 +797,36 @@ rex.action{
 rex.action{
   name = "sessions_restore",
   title = "Restore Sessions",
-  description = "Recreate the sessions from the last snapshot that aren't open now.",
+  description = "Recreate the sessions from the last snapshot, and start saved programs again in sessions Rex kept open.",
   category = "Session",
   keywords = "snapshot persist resurrect reboot restart",
-  run = restore,
+  run = function(ctx)
+    return restore(ctx)
+  end,
+}
+
+rex.action{
+  name = "sessions_restore_from",
+  title = "Restore Sessions From…",
+  description = "Pick a saved snapshot, newest first, and restore it: recreate its sessions that aren't open, and start its programs again in idle panes.",
+  category = "Session",
+  keywords = "snapshot history persist resurrect reboot restart earlier older",
+  args = { path = "string?" },
+  run = function(ctx, args)
+    if args and args.path then
+      local snapshot = read_json(args.path)
+      if not (snapshot and snapshot.version == 1) then
+        error("not a saved snapshot: " .. args.path, 0)
+      end
+      return restore(ctx, snapshot, args.path)
+    end
+    local chosen, why = ask_snapshot()
+    if not chosen then
+      if why == "cancelled" then
+        return { cancelled = true }
+      end
+      error("couldn't ask which snapshot to restore (" .. tostring(why) .. "); pass path=FILE", 0)
+    end
+    return restore(ctx, chosen.snapshot, chosen.path)
+  end,
 }
