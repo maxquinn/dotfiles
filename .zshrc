@@ -157,7 +157,6 @@ export EDITOR=nvim
 export VISUAL=nvim
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$BUN_INSTALL/bin:$PATH"
-export CLAUDE_CODE_TMUX_TRUECOLOR=1
 
 # dotnet
 export DOTNET_ROOT=/usr/local/share/dotnet/x64
@@ -173,10 +172,5 @@ if [ -f '/Users/max.quinn/Downloads/google-cloud-sdk/path.zsh.inc' ]; then . '/U
 # The next line enables shell command completion for gcloud.
 if [ -f '/Users/max.quinn/Downloads/google-cloud-sdk/completion.zsh.inc' ]; then . '/Users/max.quinn/Downloads/google-cloud-sdk/completion.zsh.inc'; fi
 
-# Pi
+# libpq: psql and the other Postgres client tools
 export PATH="/opt/homebrew/opt/libpq/bin:$PATH"
-
-# tmux fzf session picker: attach to / create a session on demand
-t() {
-  ~/.config/tmux/sessions.sh
-}
