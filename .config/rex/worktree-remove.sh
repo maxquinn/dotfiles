@@ -26,15 +26,23 @@ closing="${3:-}"
 # Hand focus back to the source pane before this one closes, or Rex moves it to
 # a neighbour of the closing pane instead. Nothing to do once the session ends.
 if [[ -n "$source_block" ]]; then
-  trap 'rex focus -s "$REX_SESSION" "$source_block" >/dev/null 2>&1 || true' EXIT
+  trap 'rex focus "$source_block" >/dev/null 2>&1 || true' EXIT
 fi
 
 red() { printf '\033[31m%s\033[0m\n' "$*"; }
+
+# Focus this pane once it needs input, not while Rex is dismissing the picker.
+focus_confirmation() {
+  if [[ -n "${REX_BLOCK:-}" ]]; then
+    rex focus "$REX_BLOCK" >/dev/null 2>&1 || true
+  fi
+}
 
 # Show the error until a key is pressed, then close this pane.
 fail() {
   echo
   red "$*"
+  focus_confirmation
   read -rsn1 -p "Press any key to close."
   exit 1
 }
@@ -49,9 +57,14 @@ main="${common%/.git}"
 cd "$main" || fail "Couldn't enter $main"
 
 branch="$(git -C "$wt" symbolic-ref -q --short HEAD)" # empty when detached
+# This pane's session. Rex commands default to it; it's needed by ID to tell it
+# apart in <closing>, where killing it early would end this script before the
+# worktree is removed.
+own_session_id="$(rex whoami --json | jq -r '.session_id // empty')"
+[[ -n "$own_session_id" ]] || fail "Couldn't tell which Rex session this pane is in."
 # Whether closing the worktree's sessions closes this one, which ends this pane
 own_session=false
-jq -e --arg s "$REX_SESSION" '[.sessions[]?.id] | index($s)' <<<"$closing" >/dev/null && own_session=true
+jq -e --arg s "$own_session_id" '[.sessions[]?.id] | index($s)' <<<"$closing" >/dev/null && own_session=true
 
 echo "Checking ${wt/#$HOME/~}..."
 git -C "$main" fetch -q origin 2>/dev/null || echo "Fetch failed; using the refs already here."
@@ -116,6 +129,7 @@ elif [[ -n "$branch" ]]; then
 fi
 echo
 
+focus_confirmation
 if [[ -n "$dirty" ]]; then
   read -r -p "Type discard to lose the uncommitted files and continue: " answer
   [[ "$answer" == discard ]] || exit 0
@@ -131,17 +145,17 @@ fi
 while IFS=$'\t' read -r session block; do
   [[ -n "$block" ]] && rex block close -s "$session" "$block" >/dev/null
 done < <(jq -r '.panes[]? | [.session_id, .block_id] | @tsv' <<<"$closing")
-for s in $(jq -r --arg s "$REX_SESSION" '.sessions[]? | select(.id != $s) | .id' <<<"$closing"); do
+for s in $(jq -r --arg s "$own_session_id" '.sessions[]? | select(.id != $s) | .id' <<<"$closing"); do
   rex kill "$s" >/dev/null
 done
 if $own_session; then
-  blocks="$(rex block ls -s "$REX_SESSION" --json)"
+  blocks="$(rex block ls --json)"
   own_window="$(jq -r --arg b "$REX_BLOCK" '.blocks[] | select(.block_id == $b) | .window_id' <<<"$blocks")"
-  for w in $(rex window ls -s "$REX_SESSION" --json | jq -r --arg w "$own_window" '.windows[] | select(.window_id != $w) | .window_id'); do
-    rex window close -s "$REX_SESSION" "$w" >/dev/null
+  for w in $(rex window ls --json | jq -r --arg w "$own_window" '.windows[] | select(.window_id != $w) | .window_id'); do
+    rex window close "$w" >/dev/null
   done
   others="$(jq -r --arg b "$REX_BLOCK" --arg w "$own_window" '.blocks[] | select(.window_id == $w and .block_id != $b) | .block_id' <<<"$blocks")"
-  [[ -n "$others" ]] && rex block close -s "$REX_SESSION" $others >/dev/null
+  [[ -n "$others" ]] && rex block close $others >/dev/null
 fi
 sleep 0.5
 
@@ -160,7 +174,7 @@ echo
 if $own_session; then
   echo "Closing this session..."
   sleep 2
-  rex kill "$REX_SESSION" >/dev/null
+  rex kill "$own_session_id" >/dev/null
 else
   read -rsn1 -p "Done. Press any key to close."
 fi

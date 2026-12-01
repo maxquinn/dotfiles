@@ -9,7 +9,7 @@
 set -euo pipefail
 
 block="${1:?usage: scrollback.sh <block-id> [session-id] [columns]}"
-session="${2:-${REX_SESSION:-}}"
+session="${2:-}" # without one, rex uses the session holding $REX_BLOCK
 width="${3:-}" # the pane's width before it was split, if known
 
 raw="$(mktemp -t rex-scrollback-raw)"

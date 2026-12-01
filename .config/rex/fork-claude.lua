@@ -3,11 +3,11 @@
 -- chat carries on untouched.
 --
 -- Claude records each running process's conversation in
--- ~/.claude/sessions/<pid>.json (see sessions.lua), so the pane's foreground
--- PID leads to its session ID and directory. The new pane's shell is typed
--- `claude --resume <id> --fork-session`, rather than running Claude as the
--- pane's own command, so quitting leaves a prompt and Restore Sessions brings
--- the fork back.
+-- ~/.claude/sessions/<pid>.json (not a documented interface), so the pane's
+-- foreground PID leads to its session ID and directory. The new pane's shell
+-- is typed `claude --resume <id> --fork-session`, rather than running Claude as
+-- the pane's own command, so quitting leaves a prompt, and Rex resumes the
+-- fork after a restart (it only resumes programs started from a shell).
 --
 -- Forking while Claude is mid-turn works too: the original keeps going, and
 -- the fork starts from the transcript so far, with the unfinished turn shown

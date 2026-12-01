@@ -24,15 +24,22 @@ end
 require("scrollback")
 rex.bind("ctrl+b>e", "scrollback_edit")
 
--- Save and restore sessions across restarts (see sessions.lua)
-require("sessions")
-rex.bind("ctrl+b>shift+s", "sessions_save")
-rex.bind("ctrl+b>shift+r", "sessions_restore")
+-- Programs Rex starts again by itself after a server restart or reboot,
+-- besides its built-in rules (Claude Code). Check with: rex config check
+-- After a restart, `rex server logs | grep -E "resuming saved|not resuming"`
+-- shows what came back and why anything didn't.
+-- Pi reports its own command.
+rex.set("resume.trust.pi", { command = { "pi", "--session", rex.match.uuid } })
+-- Neovim reports its own session file (see ~/.config/nvim/lua/config/rex.lua).
+rex.set("resume.trust.nvim", { command = { "nvim", "-S", rex.match.under("~/.local/state/nvim/rex-sessions") } })
+-- yazi and lazygit are reported by bin/resume-shim, first on PATH inside Rex.
+rex.set("resume.trust.yazi", { command = { "yazi" } })
+rex.set("resume.trust.lazygit", { command = { "lazygit" } })
 
 -- Review the pane's branch against main in hunk (see open-diff.lua)
 require("open-diff")
 
--- Create a worktree of the pane's repository in a new session (see worktree.lua)
+-- Create, review PRs in, remove, and clean up worktrees (see worktree.lua)
 require("worktree")
 
 -- Fork the pane's Claude Code chat into a new tab or a split (see fork-claude.lua)

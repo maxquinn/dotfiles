@@ -1,6 +1,6 @@
--- New Worktree: pick a branch of the source pane's repository in the command
--- palette, or type a new one, and open its worktree in a new session, with a
--- tab whose shell runs bun install and a lazygit tab.
+-- Open or Create Worktree: pick a branch of the source pane's repository in
+-- the command palette, or type a new one. Reuse an open session or open a
+-- session with a tab that runs bun install and a lazygit tab.
 --
 -- The picker lists local branches, then origin's that have no local branch,
 -- newest first. A branch that already has a worktree opens that one, wherever
@@ -30,7 +30,8 @@ local prefixes = { ["checkout-fabric"] = "fabric" }
 local function git(dir, ...)
   local r = rex.exec({ "git", "-C", dir, ... }, { timeout = 10 })
   if r and r.ok then
-    return (r.stdout:gsub("%s+$", ""))
+    -- Preserve the final tab when a branch has no worktree path.
+    return (r.stdout:gsub("\n$", ""))
   end
 end
 
@@ -84,36 +85,47 @@ local function branches(main)
   return list
 end
 
--- Every terminal pane in every session, as { session_id, session_label,
--- block_id, label, cwd, program }, where program is the foreground program's
--- name (a shell when nothing else runs).
-local function scan_panes()
+-- Every terminal pane in every session and the session list. Cleanup uses a
+-- strict scan: if we can't tell what's open, don't suggest anything to remove.
+local function scan_panes(strict)
   local panes = {}
-  for _, s in ipairs((rex.call("session.list") or {}).sessions or {}) do
-    rex.call("session.attach", { session_id = s.session_id })
-    local view = rex.session.view{ session_id = s.session_id }
+  local listing, err = rex.call("session.list")
+  if strict and not (listing and listing.sessions) then
+    return nil, "couldn't list sessions: " .. tostring(err)
+  end
+  local sessions = listing and listing.sessions or {}
+  for _, s in ipairs(sessions) do
+    local attached, attach_err = rex.call("session.attach", { session_id = s.session_id })
+    local view, view_err = rex.session.view{ session_id = s.session_id }
+    if strict and (not attached or not view) then
+      return nil, "couldn't inspect session " .. s.label .. ": " .. tostring(attach_err or view_err)
+    end
     for _, window in ipairs(view and view.windows or {}) do
       for _, layer in ipairs(window.layers or {}) do
         for _, b in ipairs(layer.blocks or {}) do
           if b.creator_name == "com.superlogical.terminal" then
-            local proc = rex.block.call("com.superlogical.terminal", "process", { session_id = s.session_id, block_id = b.block_id })
+            local proc, proc_err = rex.block.call("com.superlogical.terminal", "process", { session_id = s.session_id, block_id = b.block_id })
             local fg = proc and proc.foreground
             if fg and fg.cwd then
               table.insert(panes, {
                 session_id = s.session_id,
                 session_label = s.label,
+                window_label = window.label,
                 block_id = b.block_id,
                 label = b.label,
                 cwd = fg.cwd,
+                ancestors = proc.ancestors,
                 program = ((fg.argv0 or fg.name or ""):match("[^/]+$") or ""):gsub("^%-", ""),
               })
+            elseif strict and not (proc and not fg and proc.last_exit) then
+              return nil, "couldn't determine a pane's directory in " .. s.label .. (proc_err and ": " .. proc_err or "")
             end
           end
         end
       end
     end
   end
-  return panes
+  return panes, sessions
 end
 
 local function inside(path, dir)
@@ -152,7 +164,7 @@ local function open_in(panes, wt)
 end
 
 -- The open session for a worktree path, as { id, label }: the one named
--- after its folder, as New Worktree names them, or else the first with a pane
+-- after its folder, as the action names them, or else the first with a pane
 -- in it. Sessions you named after the work are found by their panes, so a
 -- worktree that's already open isn't opened a second time.
 local function open_sessions()
@@ -177,6 +189,8 @@ local function open_sessions()
   end
 end
 
+local open_or_create_title = "Open or Create Worktree"
+
 -- Asks for the branch. Returns its name, or nil and why there's no answer.
 local function ask_branch(main, open)
   local items = {}
@@ -185,11 +199,10 @@ local function ask_branch(main, open)
       local subtitle
       if b.worktree then
         local session = open(b.worktree)
-        subtitle = (session and "open in session " .. session.label or "worktree") .. " · " .. tilde(b.worktree)
-      elseif b.remote then
-        subtitle = "on origin"
+        local outcome = session and "Switch to session: " .. session.label or "Open existing checkout"
+        subtitle = outcome .. " · " .. tilde(b.worktree)
       else
-        subtitle = "local branch"
+        subtitle = "Create worktree · " .. (b.remote and "origin branch" or "local branch")
       end
       table.insert(items, {
         id = b.name,
@@ -199,7 +212,7 @@ local function ask_branch(main, open)
       })
     end
   end
-  local title = "New worktree of " .. basename(main)
+  local title = open_or_create_title .. " · " .. basename(main)
   local placeholder = "Filter branches, or type a new branch name"
   while true do
     local answer, why = rex.ui.pick{
@@ -223,10 +236,10 @@ end
 
 rex.action{
   name = "worktree_new",
-  title = "New Worktree",
-  description = "Pick or name a branch of this pane's repository and open its worktree in a new session.",
+  title = open_or_create_title,
+  description = "Pick or name a branch: switch to its session, open its existing checkout, or create a worktree.",
   category = "Session",
-  keywords = "git worktree branch lazygit",
+  keywords = "git new worktree branch lazygit",
   args = { branch = "string?", dir = "string?" },
   run = function(ctx, args)
     local dir = args.dir
@@ -234,12 +247,12 @@ rex.action{
       local err
       dir, err = pane.directory(ctx)
       if not dir then
-        error("New Worktree: " .. tostring(err), 0)
+        error(open_or_create_title .. ": " .. tostring(err), 0)
       end
     end
     local main, err = main_checkout(dir)
     if not main then
-      error("New Worktree: " .. err, 0)
+      error(open_or_create_title .. ": " .. err, 0)
     end
     local open = open_sessions()
 
@@ -251,13 +264,13 @@ rex.action{
         if why == "cancelled" then
           return { cancelled = true }
         end
-        error("New Worktree: couldn't ask for a branch (" .. tostring(why) .. "); pass branch=NAME", 0)
+        error(open_or_create_title .. ": couldn't ask for a branch (" .. tostring(why) .. "); pass branch=NAME", 0)
       end
     elseif not git(main, "check-ref-format", "--branch", branch) then
-      error("New Worktree: not a valid branch name: " .. branch, 0)
+      error(open_or_create_title .. ": not a valid branch name: " .. branch, 0)
     end
     if git(main, "rev-parse", "--abbrev-ref", "HEAD") == branch then
-      error("New Worktree: " .. branch .. " is checked out in the main checkout " .. tilde(main), 0)
+      error(open_or_create_title .. ": " .. branch .. " is checked out in the main checkout " .. tilde(main), 0)
     end
 
     -- The branch's own worktree if it has one, else a new one beside main
@@ -301,7 +314,7 @@ rex.action{
       },
     })
     if not created then
-      error("New Worktree: " .. tostring(err), 0)
+      error(open_or_create_title .. ": " .. tostring(err), 0)
     end
     local window = created.initial_windows[1]
 
@@ -323,13 +336,115 @@ rex.action{
     end
     if not float then
       rex.call("session.destroy", { session_id = created.session_id })
-      error("New Worktree: " .. tostring(err), 0)
+      error(open_or_create_title .. ": " .. tostring(err), 0)
     end
 
     if can_switch then
       rex.client.queue("session.select", { session_id = created.session_id })
     end
     return { session_id = created.session_id, worktree = wt, switched = can_switch }
+  end,
+}
+
+-- Open a GitHub PR in an exact, pinned checkout. The first tab prepares the
+-- worktree and becomes the Hunk review; slow fetches run in the tab instead
+-- of holding up the action. From the CLI: rex do worktree_pr pr=123 dir=PATH.
+rex.action{
+  name = "worktree_pr",
+  title = "Open PR in Worktree",
+  description = "Open a GitHub pull request by URL or number and review its exact diff in Hunk.",
+  category = "Session",
+  keywords = "git github pull request worktree hunk review",
+  args = { pr = "string?", dir = "string?" },
+  run = function(ctx, args)
+    local function fail(err)
+      error("Open PR in Worktree: " .. tostring(err), 0)
+    end
+    local dir, err = args.dir, nil
+    if not dir then
+      dir, err = pane.directory(ctx)
+      if not dir then fail(err) end
+    end
+    local main
+    main, err = main_checkout(dir)
+    if not main then fail(err) end
+
+    local selector = args.pr
+    if not selector then
+      selector, err = rex.ui.input{
+        title = "Open PR in Worktree · " .. basename(main),
+        placeholder = "GitHub PR URL or number (e.g. #123)",
+        confirm = "Open PR in Hunk",
+      }
+      if selector == nil then
+        if err == "cancelled" then return { cancelled = true } end
+        fail("couldn't ask for a PR (" .. tostring(err) .. "); pass pr=URL_OR_NUMBER")
+      end
+    end
+
+    local pr
+    pr, err = require("worktree-pr").resolve(main, selector, git)
+    if not pr then fail(err) end
+    local base, head, number = pr.baseRefOid, pr.headRefOid, tostring(pr.number)
+    local prefix = prefixes[basename(main)] or basename(main)
+    local name = prefix .. "-pr-" .. number .. "-" .. head:sub(1, 12)
+    local wt = main:match("^(.*)/[^/]+$") .. "/" .. name
+    local allow_create = true
+    -- If there's no review checkout already, reuse the PR branch's own linked
+    -- checkout when it's at this exact commit. A fork's branch name alone is
+    -- not meaningful in this repository. Never reuse the main checkout.
+    if pr.isCrossRepository == false and git(wt, "rev-parse", "--verify", "HEAD") ~= head then
+      for _, b in ipairs(branches(main)) do
+        if b.name == pr.headRefName and b.worktree and b.worktree ~= main
+          and git(b.worktree, "rev-parse", "--verify", "HEAD") == head then
+          wt, allow_create = b.worktree, false
+          break
+        end
+      end
+    end
+
+    local window_label = "PR #" .. number .. " · Hunk · " .. head:sub(1, 12) .. " @ " .. base:sub(1, 12)
+    local session_id, review_block
+    for _, p in ipairs(scan_panes()) do
+      if inside(p.cwd, wt) then
+        session_id = session_id or p.session_id
+        if p.window_label == window_label and p.program == "hunk" then
+          session_id, review_block = p.session_id, p.block_id
+          break
+        end
+      end
+    end
+    local can_switch = ctx.origin == "key" or ctx.origin == "palette"
+    if session_id then
+      local attached
+      attached, err = rex.call("session.attach", { session_id = session_id })
+      if not attached then fail(err) end
+    end
+    if review_block then
+      local focused
+      focused, err = rex.call("session.focus_block", { session_id = session_id, block_id = review_block })
+      if not focused then fail(err) end
+    else
+      local layout = rex.layout.block{
+        flavor = "com.superlogical.terminal.shell",
+        options = {
+          cwd = main,
+          command = { config_dir .. "/worktree-pr.sh", main, wt, pr.remote, number, base, head,
+            allow_create and "create" or "existing", session_id and "no-shell" or "shell" },
+        },
+      }
+      local opened
+      if session_id then
+        opened, err = rex.call("session.new_window", { session_id = session_id, window_label = window_label, layout = layout })
+      else
+        opened, err = rex.call("session.create", { label = name, initial_windows = { { window_label = window_label, layout = layout } } })
+        session_id = opened and opened.session_id
+      end
+      if not opened then fail(err) end
+    end
+    if can_switch then rex.client.queue("session.select", { session_id = session_id }) end
+    return { session_id = session_id, pr = pr.number, worktree = wt, head = head,
+      reused_review = review_block ~= nil, switched = can_switch }
   end,
 }
 
@@ -482,7 +597,8 @@ rex.action{
       session_id = ctx.session_id,
       window_id = pane.window(ctx),
       bounds = bounds,
-      focus = true,
+      -- Let the script take focus when it prompts, after the picker closes.
+      focus = false,
       layout = rex.layout.block{
         flavor = "com.superlogical.terminal.shell",
         options = {
@@ -495,5 +611,59 @@ rex.action{
       error("Remove Worktree: " .. tostring(err), 0)
     end
     return { worktree = wt, closing = closing }
+  end,
+}
+
+-- Cleanup Worktrees opens a review terminal. From the CLI, the same action
+-- previews by default: rex do worktree_cleanup dir=PATH --json
+rex.action{
+  name = "worktree_cleanup",
+  title = "Cleanup Worktrees",
+  description = "Review and remove unused, clean worktrees already merged into main. Keeps branches and open sessions.",
+  category = "Session",
+  keywords = "git worktree prune clean up stale unused",
+  args = { dir = "string?", preview = "boolean?", target = "string?" },
+  run = function(ctx, args)
+    local function fail(err)
+      error("Cleanup Worktrees: " .. tostring(err), 0)
+    end
+    local dir, err = args.dir, nil
+    if not dir then
+      dir, err = pane.directory(ctx)
+      if not dir then fail(err) end
+    end
+    local main
+    main, err = main_checkout(dir)
+    if not main then fail(err) end
+
+    local preview = args.preview
+    if preview == nil then
+      preview = ctx.origin ~= "palette" and ctx.origin ~= "key"
+    end
+    if preview then
+      local panes, sessions = scan_panes(true)
+      if not panes then fail(sessions) end
+      local report
+      report, err = require("worktree-cleanup").report(main, panes, sessions, args.target)
+      if not report then fail(err) end
+      return report
+    end
+
+    local float
+    float, err = rex.session.new_layer{
+      session_id = ctx.session_id,
+      window_id = pane.window(ctx),
+      bounds = bounds,
+      focus = true,
+      layout = rex.layout.block{
+        flavor = "com.superlogical.terminal.shell",
+        options = {
+          cwd = main,
+          command = { config_dir .. "/worktree-cleanup.sh", ctx.block_id or "" },
+        },
+      },
+    }
+    if not float then fail(err) end
+    return { repository = main, preview = false }
   end,
 }

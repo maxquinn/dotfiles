@@ -1,6 +1,6 @@
 -- Inside Rex (and not tmux), move between splits and then Rex panes at the
 -- edge. The Rex side is in ~/.config/rex/init.lua.
-local in_rex = vim.env.REX_SESSION ~= nil and vim.env.TMUX == nil
+local in_rex = vim.env.REX_BLOCK ~= nil and vim.env.TMUX == nil
 
 local function navigate(wincmd, direction, tmux_cmd)
   if not in_rex then
@@ -10,7 +10,7 @@ local function navigate(wincmd, direction, tmux_cmd)
     local win = vim.api.nvim_get_current_win()
     vim.cmd("wincmd " .. wincmd)
     if vim.api.nvim_get_current_win() == win then
-      vim.system({ "rex", "focus", direction, "--wrap", "-s", vim.env.REX_SESSION })
+      vim.system({ "rex", "focus", direction, "--wrap" }) -- in the session holding $REX_BLOCK
     end
   end
 end

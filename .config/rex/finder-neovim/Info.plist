@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleExecutable</key><string>NeovimInRex</string>
+    <key>CFBundleIdentifier</key><string>com.maxquinn.neovim-in-rex</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>Neovim in Rex</string>
+    <key>CFBundleDisplayName</key><string>Neovim in Rex</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>LSUIElement</key><true/>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Source Code and Project Configuration</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <!-- HTML and XHTML stay with the browser. TS video is handed off by the launcher. -->
+                <string>js</string><string>mjs</string><string>cjs</string><string>jsx</string>
+                <string>ts</string><string>cts</string><string>tsx</string><string>vue</string><string>svelte</string>
+                <string>css</string><string>less</string><string>sass</string><string>scss</string>
+                <string>coffee</string><string>graphql</string><string>gql</string><string>prisma</string>
+                <string>asp</string><string>aspx</string><string>ascx</string><string>cshtml</string><string>jshtm</string><string>jsp</string>
+                <string>jade</string><string>pug</string><string>handlebars</string><string>hbs</string><string>liquid</string><string>njk</string><string>nunjucks</string>
+                <string>py</string><string>pyi</string><string>pyw</string><string>py3</string><string>ipynb</string>
+                <string>rb</string><string>erb</string><string>gemspec</string><string>php</string><string>php5</string><string>phtml</string><string>ctp</string>
+                <string>go</string><string>rs</string><string>zig</string><string>swift</string><string>m</string><string>mm</string><string>objc</string>
+                <string>c</string><string>h</string><string>cc</string><string>cpp</string><string>cxx</string><string>c++</string><string>hh</string><string>hpp</string><string>hxx</string><string>h++</string>
+                <string>cs</string><string>csx</string><string>fs</string><string>fsi</string><string>fsx</string><string>fsscript</string><string>vb</string>
+                <string>java</string><string>jav</string><string>kt</string><string>kts</string><string>groovy</string><string>scala</string><string>sc</string><string>dart</string>
+                <string>clj</string><string>cljs</string><string>cljx</string><string>clojure</string><string>lisp</string><string>lsp</string><string>el</string><string>scm</string><string>ss</string><string>rkt</string>
+                <string>erl</string><string>hrl</string><string>ex</string><string>heex</string><string>gleam</string>
+                <string>hs</string><string>lhs</string><string>ml</string><string>mli</string><string>nim</string><string>lean</string>
+                <string>lua</string><string>pl</string><string>pm</string><string>pl6</string><string>pm6</string><string>psgi</string><string>raku</string><string>t</string><string>tcl</string>
+                <string>r</string><string>jl</string><string>sql</string><string>sol</string><string>v</string>
+                <string>ada</string><string>adb</string><string>ads</string><string>pas</string><string>asm</string><string>nasm</string><string>s</string><string>wat</string>
+                <string>vhd</string><string>vhdl</string><string>sv</string><string>svh</string><string>glsl</string><string>metal</string><string>hlsl</string><string>wgsl</string>
+                <string>sh</string><string>bash</string><string>bashrc</string><string>bash_profile</string><string>bash_login</string><string>bash_logout</string><string>profile</string>
+                <string>zsh</string><string>zshrc</string><string>zprofile</string><string>zshenv</string><string>zlogin</string><string>zlogout</string><string>fish</string>
+                <string>awk</string><string>sed</string><string>bat</string><string>cmd</string><string>ps1</string><string>psd1</string><string>psm1</string>
+                <string>json</string><string>jsonc</string><string>json5</string><string>yaml</string><string>yml</string><string>eyaml</string><string>eyml</string><string>xml</string><string>dtd</string><string>toml</string>
+                <string>ini</string><string>cfg</string><string>config</string><string>env</string><string>properties</string><string>editorconfig</string><string>gitattributes</string><string>gitconfig</string><string>gitignore</string><string>ignore</string>
+                <string>cmake</string><string>makefile</string><string>mk</string><string>make</string><string>mak</string><string>gmk</string><string>meson</string><string>bzl</string><string>bazel</string><string>gradle</string>
+                <string>dockerfile</string><string>containerfile</string><string>tf</string><string>tfvars</string><string>hcl</string><string>nix</string><string>cue</string><string>dhall</string><string>proto</string>
+                <string>csproj</string><string>wxi</string><string>wxl</string><string>wxs</string><string>xaml</string><string>xcconfig</string><string>code-workspace</string>
+                <string>bowerrc</string><string>jscsrc</string><string>jshintrc</string><string>lock</string><string>diff</string><string>patch</string>
+            </array>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+        </dict>
+    </array>
+</dict>
+</plist>

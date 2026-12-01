@@ -129,31 +129,16 @@ HISTFILE=~/.zsh_history
 HISTSIZE=10000
 SAVEHIST=10000
 setopt appendhistory
-# Lines starting with a space stay out of history, such as the commands Rex's
-# Restore Sessions types to start programs again.
+# Lines starting with a space stay out of history
 setopt HIST_IGNORE_SPACE
 
 # Starship prompt
 eval "$(starship init zsh)"
 
-# Rex: save sessions in the background so they can be restored after a
-# restart (see ~/.config/rex/sessions.lua). Save at each prompt, at most every
-# 5 seconds per shell, and 2 seconds after a command starts, so a program
-# that keeps running (nvim, claude) is recorded before any prompt returns.
-if [[ -n "$REX_SESSION" ]]; then
-  zmodload zsh/datetime
-  typeset -gi _rex_sessions_saved_at=0
-  function _rex_sessions_save() {
-    (( EPOCHSECONDS - _rex_sessions_saved_at < 5 )) && return
-    _rex_sessions_saved_at=$EPOCHSECONDS
-    rex do sessions_save mode=auto &>/dev/null &!
-  }
-  function _rex_sessions_save_soon() {
-    ( sleep 2; rex do sessions_save mode=auto ) &>/dev/null &!
-  }
-  autoload -Uz add-zsh-hook
-  add-zsh-hook precmd _rex_sessions_save
-  add-zsh-hook preexec _rex_sessions_save_soon
+# Rex: run yazi and lazygit through a script that reports them, so Rex can
+# start them again after a server restart (see ~/.config/rex/bin/resume-shim)
+if [[ -n "$REX_BLOCK" ]]; then
+  path=(~/.config/rex/bin $path)
 fi
 
 # ZSH Auto Suggestions

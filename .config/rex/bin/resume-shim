@@ -1,0 +1,53 @@
+#!/bin/bash
+# Run a program that doesn't report itself to Rex (yazi, lazygit), reporting it
+# so Rex can start it again after a server restart (Program Resume Protocol,
+# OSC 7577; trust rules in ../init.lua). Each program is a link to this
+# script in this folder, which ~/.zshrc puts first on PATH inside Rex.
+#
+# A script on PATH, not a shell function, because Rex starts a resumed
+# program with `\command`, which skips functions; the resumed program has to
+# report again to come back after the next restart.
+#
+# The program is exec'd, so it keeps this script's PID. The report goes out
+# half a second later, once that PID is the program. Rex drops the record a
+# couple of seconds after the program exits, so quitting it on purpose means
+# it isn't started again.
+
+name="${0##*/}"
+here="$(cd "${0%/*}" && pwd -P)"
+
+# The real program: the first one on PATH outside this folder
+real=""
+IFS=: read -ra dirs <<<"$PATH"
+for d in "${dirs[@]}"; do
+  [[ -n "$d" && "$(cd "$d" 2>/dev/null && pwd -P)" != "$here" ]] || continue
+  if [[ -x "$d/$name" && ! -d "$d/$name" ]]; then
+    real="$d/$name"
+    break
+  fi
+done
+if [[ -z "$real" ]]; then
+  echo "$name: command not found" >&2
+  exit 127
+fi
+
+if [[ -n "${OSC7577_TOKEN:-}" ]]; then
+  token="$OSC7577_TOKEN"
+  # The program's own children must not report with this pane's token
+  unset OSC7577_TOKEN
+  args=()
+  for a in "$name" "$@"; do
+    args+=("$(printf %s "$a" | base64)")
+  done
+  argv="$(IFS=,; echo "${args[*]}")"
+  pid=$$
+  (
+    sleep 0.5
+    body="pid=$pid:time=$(date +%s):argv=$argv"
+    mac="$(printf %s "$body:$token" | shasum -a 256)"
+    printf '\e]7577;%s:mac=%s\e\\' "$body" "${mac%% *}" >/dev/tty
+  ) </dev/null >/dev/null 2>&1 &
+  disown
+fi
+
+exec -a "$name" "$real" "$@"

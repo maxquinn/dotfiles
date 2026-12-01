@@ -26,7 +26,7 @@ shared_files=(.env.local)
 fail() {
   printf '\n\033[31m%s\033[0m\n' "$*" >&2
   read -rsn1 -p "Press any key to close this session."
-  rex kill "$REX_SESSION" >/dev/null 2>&1
+  rex kill "$(rex whoami --json | jq -r .session_id)" >/dev/null 2>&1
   exit 1
 }
 
@@ -61,16 +61,17 @@ for f in "${shared_files[@]}"; do
   fi
 done
 
-# A shell with lazygit typed into it, so quitting lazygit leaves a prompt and
-# Save Sessions sees lazygit under a shell, which it restores
+# A shell with lazygit typed into it, so quitting lazygit leaves a prompt, and
+# it runs through ~/.config/rex/bin/resume-shim, so Rex resumes it after a
+# restart
 jq -n --arg cwd "$wt" '{
   window_label: "lazygit",
   focus: false,
   layout: { block: { flavor: "com.superlogical.terminal.shell", options: { cwd: $cwd, initial_input: "lazygit\n" } } }
-}' | rex api call -s "$REX_SESSION" session.new_window - >/dev/null ||
+}' | rex api call -s "$REX_BLOCK" session.new_window - >/dev/null ||
   echo "Couldn't open the lazygit tab"
 
 # Typed into the first tab's shell, so bun install gets the interactive PATH
 # (bun, node) and the tab is left at a prompt in the worktree
-printf 'cd %q && bun install\n' "$wt" | rex send -s "$REX_SESSION" -b "$shell" ||
+printf 'cd %q && bun install\n' "$wt" | rex send -b "$shell" ||
   fail "Couldn't start bun install in $wt"
