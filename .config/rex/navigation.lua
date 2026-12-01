@@ -1,6 +1,6 @@
 -- Pane navigation, like vim-tmux-navigator. When the focused pane runs vim
 -- or fzf, the key goes to it; nvim moves between its own splits and calls
--- `rex focus` at its edge (see ~/.config/nvim/lua/plugins/tmux-navigator.lua).
+-- `rex focus` at its edge (see ~/.config/nvim/lua/config/rex-navigation.lua).
 --
 -- Returns navigate(direction), which makes a key binding function. It has to
 -- be a function rather than an action, since only a function can hand the key

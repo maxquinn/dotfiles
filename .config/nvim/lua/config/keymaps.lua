@@ -42,6 +42,9 @@ local function goto_outermost()
   end
 end
 
+-- Ctrl+h/j/k/l move between splits and Rex panes (see rex-navigation.lua)
+require("config.rex-navigation")
+
 -- Alt+j/k move panes in Rex, so drop LazyVim's move-line defaults for them
 for _, mode in ipairs({ "n", "i", "v" }) do
   pcall(keymap.del, mode, "<A-j>")
