@@ -26,7 +26,9 @@ alias npmcu='npx npm-check-updates -u'
 alias npmcuh='rm -rf node_modules package-lock.json && npx npm-check-updates -u && npm i'
 alias vi='nvim'
 alias vim='nvim'
-alias config='/usr/bin/git --git-dir=$HOME/.cfg/ --work-tree=$HOME'
+# Dotfiles repo. Double quotes, so $HOME is expanded here: git completion
+# expands ~ in --git-dir/--work-tree but not $HOME, and found no repo.
+alias config="/usr/bin/git --git-dir=$HOME/.cfg/ --work-tree=$HOME"
 alias kill3k='kill -15 $(lsof -ti:3000)'
 alias ta="tmux attach -t"
 alias tl="tmux ls"
